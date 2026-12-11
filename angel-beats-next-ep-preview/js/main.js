@@ -1,4 +1,4 @@
-import { buildTimeline, blockRectAt, placeBlocks, bgmFadeDurOf } from './timeline.js';
+import { buildTimeline, blockRectAt, placeBlocks } from './timeline.js';
 import { STAGE_W, STAGE_H } from './layout.js';
 import { Renderer, makeMeasure, fontSpec } from './renderer.js';
 import { AudioStore, renderMix, bgmWindow, SAMPLE_RATE } from './audio.js';
@@ -7,7 +7,7 @@ import { exportMp4, exportRealtime, canUseWebCodecs } from './export.js';
 const DEFAULT_SETTINGS = {
   seriesLabel: '[Series Title]', openText: '次回予告', openDur: 1.45, openAudio: null,
   episodeLabel: '[EPISODE.01]', subtitle: 'First Step', endDur: 3.2, endAudio: null,
-  bgm: null, bgmVolume: 0.6, voiceVolume: 1, duck: 1, bgmOffset: 0, bgmLength: 30, bgmFadeDur: 1.8, bgmFadeLead: 2.0, bgmLoop: false,
+  bgm: null, bgmVolume: 0.6, voiceVolume: 1, duck: 1, bgmOffset: 0, bgmLength: 30, bgmFadeDur: 1.8, bgmFadeOffset: -2.0, bgmLoop: false,
   zoomSpeed: 0.33, keep: 3, charTime: 0.11, seed: 1, font: 'noto',
   bg: '#ebebeb', fg: '#111111', showCut: true, lastStatic: true,
   res: '1080', fps: '30',
@@ -41,7 +41,8 @@ const store = new AudioStore();
 const renderer = new Renderer();
 let measure = null, measureKey = '';
 let tl = null;
-let mix = null, mixDirty = true, mixPromise = null;
+// mix は tlVersion のタイムラインから作った音声。編集のたびに tlVersion が進む
+let mix = null, mixVersion = -1, mixPromise = null, tlVersion = 0;
 let curT = 0;
 let playing = null; // {ctx, src, t0, raf}
 let activeLine = null;
@@ -53,12 +54,20 @@ const seek = $('#seek');
 const linesEl = $('#lines');
 
 // ---------- 保存 ----------
+// 古い保存データの変換（「最後のセリフの何秒前」→「開始からのずれ」）
+function migrateSettings(raw = {}) {
+  const s = { ...raw };
+  if (s.bgmFadeOffset === undefined && s.bgmFadeLead !== undefined && s.bgmFadeLead !== '') s.bgmFadeOffset = -Number(s.bgmFadeLead);
+  delete s.bgmFadeLead;
+  delete s.bgmGap;
+  return s;
+}
 function loadLocal() {
   try {
     const raw = localStorage.getItem('jikai-yokoku-project');
     if (!raw) return null;
     const p = JSON.parse(raw);
-    p.settings = { ...DEFAULT_SETTINGS, ...p.settings, openAudio: null, endAudio: null, bgm: null };
+    p.settings = { ...DEFAULT_SETTINGS, ...migrateSettings(p.settings), openAudio: null, endAudio: null, bgm: null };
     p.lines = (p.lines || []).map(l => ({ ...newLine(), ...l, audio: null }));
     return p;
   } catch (e) { return null; }
@@ -143,7 +152,8 @@ function rebuild() {
   if (!measure || key !== measureKey) { measure = makeMeasure(prj.settings); measureKey = key; }
   tl = buildTimeline(prj, id => store.duration(id), measure);
   renderer.invalidate();
-  mixDirty = true;
+  tlVersion++;
+  if (playing) resyncSoon();
   curT = Math.min(curT, tl.duration);
   updateTimeUI();
   draw();
@@ -166,7 +176,12 @@ function updateLimits() {
   const w = bgmWindow(prj.settings, tl, bgm.buffer.duration);
   const end = Math.min(w.offset + w.length, bgm.buffer.duration);
   const last = tl.blocks[tl.blocks.length - 1];
-  info.textContent = `曲の ${fmt(w.offset)}〜${fmt(end)}秒を使用。動画の ${fmt(w.fadeStart)}秒からフェードアウトを始め、${fmt(w.fadeEnd)}秒で無音になります（長さ${fmt(w.fadeEnd - w.fadeStart)}秒）。最後のセリフは ${last ? fmt(last.start) : '-'}秒からです。`;
+  const head = `曲の ${fmt(w.offset)}〜${fmt(end)}秒を使用。動画の ${fmt(w.fadeStart)}秒からフェードアウトを始め、${fmt(w.fadeEnd)}秒で無音になります。`
+    + (tl.bgmFade.shifted ? '（指定の位置だと動画の終わりまでに消えきらないため、前倒ししています）' : '');
+  if (!last) { info.textContent = head; return; }
+  info.textContent = head + (w.fadeEnd > last.start + 0.005
+    ? `最後のセリフ（${fmt(last.start)}秒〜）の間もBGMが流れます。`
+    : `最後のセリフ（${fmt(last.start)}秒〜）の時点では止まっています。`);
 }
 let rebuildTimer = 0;
 function rebuildSoon() { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(rebuild, 60); }
@@ -183,21 +198,45 @@ function updateTimeUI() {
 }
 
 // ---------- 再生 ----------
+// いまのタイムラインに合った音声を返す（作成中に編集されたら作り直す）
 async function getMix() {
-  if (!mixDirty && mix !== undefined) return mix;
-  if (!mixPromise) {
-    mixPromise = renderMix(prj, tl, store).then(m => { mix = m; mixDirty = false; mixPromise = null; return m; });
+  for (;;) {
+    if (mixVersion === tlVersion) return mix;
+    const v = tlVersion;
+    if (!mixPromise || mixPromise.v !== v) {
+      const pr = renderMix(prj, tl, store);
+      pr.v = v;
+      mixPromise = pr;
+    }
+    const m = await mixPromise;
+    if (v === tlVersion) { mix = m; mixVersion = v; mixPromise = null; return m; }
   }
-  return mixPromise;
 }
 
+// 再生中に編集されたら、音声を新しいタイムラインで鳴らし直す
+let resyncTimer = 0;
+function resyncSoon() {
+  clearTimeout(resyncTimer);
+  resyncTimer = setTimeout(() => {
+    if (!playing) return;
+    stop();
+    play();
+  }, 150);
+}
+
+// 再生開始の準備中に止められたり、二重に開始されたりしないための番号
+let playToken = 0, starting = false;
 async function play() {
-  if (playing) return;
+  if (playing || starting) return;
+  starting = true;
+  const token = ++playToken;
   if (curT >= tl.duration - 0.02) curT = 0;
   const AC = window.AudioContext || window.webkitAudioContext;
   const actx = new AC({ sampleRate: SAMPLE_RATE });
   const m = await getMix();
   await actx.resume();
+  if (token !== playToken) { actx.close(); return; }
+  starting = false;
   let src = null;
   const start = actx.currentTime + 0.05;
   if (m) {
@@ -219,6 +258,8 @@ async function play() {
   loop();
 }
 function stop() {
+  playToken++;
+  starting = false;
   if (!playing) return;
   cancelAnimationFrame(playing.raf);
   try { playing.src && playing.src.stop(); } catch (e) { /* */ }
@@ -311,25 +352,23 @@ stage.addEventListener('pointerup', endDrag);
 stage.addEventListener('pointercancel', endDrag);
 
 // ---------- 全体設定 ----------
-// フェード開始位置の下限を、フェードの長さに合わせる
-function syncFadeLead() {
-  const dur = bgmFadeDurOf(prj.settings);
-  const el = document.querySelector('[data-setting="bgmFadeLead"]');
-  el.min = String(dur);
-  if (!(+prj.settings.bgmFadeLead >= dur)) prj.settings.bgmFadeLead = dur;
-  el.value = prj.settings.bgmFadeLead;
-  const out = document.querySelector('[data-out="bgmFadeLead"]');
-  if (out) out.textContent = Number(prj.settings.bgmFadeLead).toFixed(2);
+// スライダー横の数値表示
+function formatOut(k, value) {
+  const v = Number(value);
+  if (k === 'bgmFadeOffset') {
+    if (Math.abs(v) < 0.05) return '開始と同時';
+    return v < 0 ? `${(-v).toFixed(2)}秒前` : `${v.toFixed(2)}秒後`;
+  }
+  return v.toFixed(2);
 }
 function bindSettings() {
-  syncFadeLead();
   document.querySelectorAll('[data-setting]').forEach(el => {
     const k = el.dataset.setting;
     const v = prj.settings[k];
     if (el.type === 'checkbox') el.checked = !!v;
     else el.value = v ?? '';
     const out = document.querySelector(`[data-out="${k}"]`);
-    if (out) out.textContent = Number(el.value).toFixed(2);
+    if (out) out.textContent = formatOut(k, el.value);
   });
 }
 document.querySelectorAll('[data-setting]').forEach(el => {
@@ -339,9 +378,8 @@ document.querySelectorAll('[data-setting]').forEach(el => {
     if (el.type === 'number' || el.type === 'range') v = el.value === '' ? '' : Number(el.value);
     prj.settings[k] = v;
     const out = document.querySelector(`[data-out="${k}"]`);
-    if (out) out.textContent = Number(el.value).toFixed(2);
+    if (out) out.textContent = formatOut(k, el.value);
     if (k === 'font' || k === 'openText' || k === 'subtitle') ensureFontsSoon();
-    if (k === 'bgmFadeDur') syncFadeLead();
     if (k === 'res' || k === 'fps') { saveLocal(); return; }
     rebuildSoon();
   };
@@ -653,7 +691,7 @@ $('#fileProject').addEventListener('change', async e => {
     const keep = id => (id && store.get(id) ? id : null);
     prj = {
       version: 1,
-      settings: { ...DEFAULT_SETTINGS, ...data.settings },
+      settings: { ...DEFAULT_SETTINGS, ...migrateSettings(data.settings) },
       lines: (data.lines || []).map(l => ({ ...newLine(), ...l, audio: keep(l.audio) })),
     };
     prj.settings.openAudio = keep(prj.settings.openAudio);
@@ -702,6 +740,7 @@ window.__app = {
   set prj(p) { prj = p; initUI(); rebuild(); },
   get tl() { return tl; },
   store, renderer, rebuild, ensureFonts, MAX_DURATION,
+  get playingBuffer() { return playing && playing.src ? playing.src.buffer : null; },
   frame(t, w = 1920, h = 1080) {
     const c = document.createElement('canvas');
     c.width = w; c.height = h;
