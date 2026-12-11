@@ -2,6 +2,13 @@
 import { resolveStyle, layoutBlock, rng, STAGE_W, STAGE_H } from './layout.js';
 
 export const FADE_DUR = 0.6;
+// BGMのフェードアウト：長さ（既定1.8秒）と開始位置（最後のセリフの何秒前か、既定2.0秒）
+export const BGM_FADE_DUR = 1.8;
+export const BGM_LEAD_DEFAULT = 2.0;
+export function bgmFadeDurOf(s) {
+  const v = +s.bgmFadeDur;
+  return v > 0 ? Math.min(8, Math.max(0.2, v)) : BGM_FADE_DUR;
+}
 const ZOOM_SETTLE = 0.15;
 
 export function zoomAt(tl, t) {
@@ -124,9 +131,13 @@ export function buildTimeline(prj, audioDur, measure) {
   const endCard = { start: endStart, end: endStart + Math.max(+s.endDur || 0, endAudio ? endAudio + 1.2 : 0, 0.5) };
 
   // BGMは最後のセリフ（なければ末尾カード）の開始時点で止まっているよう逆算してフェード
-  const bgmFadeDur = Math.max(0.05, +s.bgmFadeDur || 1.8);
-  const bgmStop = Math.max(0, (last ? last.start : endCard.start) - Math.max(0, +s.bgmGap || 0));
-  const bgmFade = { start: Math.max(0, bgmStop - bgmFadeDur), end: bgmStop };
+  // フェード開始は「最後のセリフ（なければ末尾カード）の何秒前か」で指定。長さは固定なので必ずその前に止まる
+  const anchor = last ? last.start : endCard.start;
+  const fadeDur = bgmFadeDurOf(s);
+  // 開始位置はフェードの長さより前にはできない（最後のセリフの前に必ず消え終わる）
+  const lead = Math.max(fadeDur, isFinite(+s.bgmFadeLead) && s.bgmFadeLead !== '' ? +s.bgmFadeLead : BGM_LEAD_DEFAULT);
+  const fadeStart = Math.max(0, anchor - lead);
+  const bgmFade = { start: fadeStart, end: Math.min(anchor, fadeStart + fadeDur) };
 
   const tl = {
     open, blocks, endCard, bgmFade,

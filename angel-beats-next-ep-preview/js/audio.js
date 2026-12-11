@@ -1,4 +1,5 @@
 // 音声の読み込みとミックス
+import { bgmFadeDurOf } from './timeline.js';
 export const SAMPLE_RATE = 48000;
 
 let decodeCtx = null;
@@ -107,7 +108,7 @@ export function bgmWindow(s, tl, bufferDuration) {
   const offset = Math.max(0, +s.bgmOffset || 0);
   const length = +s.bgmLength > 0 ? +s.bgmLength : Infinity;
   const available = s.bgmLoop ? Infinity : Math.max(0, Math.min(length, bufferDuration - offset));
-  const fadeDur = Math.max(0.05, +s.bgmFadeDur || 1.8);
+  const fadeDur = bgmFadeDurOf(s);
   // 最後のセリフの開始時点で無音になるようフェードする
   let fadeStart = tl.bgmFade.start;
   let fadeEnd = tl.bgmFade.end;

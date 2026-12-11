@@ -1,4 +1,4 @@
-import { buildTimeline, blockRectAt, placeBlocks } from './timeline.js';
+import { buildTimeline, blockRectAt, placeBlocks, bgmFadeDurOf } from './timeline.js';
 import { STAGE_W, STAGE_H } from './layout.js';
 import { Renderer, makeMeasure, fontSpec } from './renderer.js';
 import { AudioStore, renderMix, bgmWindow, SAMPLE_RATE } from './audio.js';
@@ -7,7 +7,7 @@ import { exportMp4, exportRealtime, canUseWebCodecs } from './export.js';
 const DEFAULT_SETTINGS = {
   seriesLabel: '[Series Title]', openText: '次回予告', openDur: 1.45, openAudio: null,
   episodeLabel: '[EPISODE.01]', subtitle: 'First Step', endDur: 3.2, endAudio: null,
-  bgm: null, bgmVolume: 0.6, voiceVolume: 1, duck: 1, bgmOffset: 0, bgmLength: 30, bgmFadeDur: 1.8, bgmGap: 0.2, bgmLoop: false,
+  bgm: null, bgmVolume: 0.6, voiceVolume: 1, duck: 1, bgmOffset: 0, bgmLength: 30, bgmFadeDur: 1.8, bgmFadeLead: 2.0, bgmLoop: false,
   zoomSpeed: 0.33, keep: 3, charTime: 0.11, seed: 1, font: 'noto',
   bg: '#ebebeb', fg: '#111111', showCut: true, lastStatic: true,
   res: '1080', fps: '30',
@@ -165,7 +165,8 @@ function updateLimits() {
   if (!bgm) { info.textContent = 'BGM未設定'; return; }
   const w = bgmWindow(prj.settings, tl, bgm.buffer.duration);
   const end = Math.min(w.offset + w.length, bgm.buffer.duration);
-  info.textContent = `曲の ${fmt(w.offset)}〜${fmt(end)}秒を使用。動画の ${fmt(w.fadeStart)}〜${fmt(w.fadeEnd)}秒でフェードアウトし、最後のセリフ（${fmt(w.fadeEnd + (+prj.settings.bgmGap || 0))}秒〜）の時点では止まっています。`;
+  const last = tl.blocks[tl.blocks.length - 1];
+  info.textContent = `曲の ${fmt(w.offset)}〜${fmt(end)}秒を使用。動画の ${fmt(w.fadeStart)}秒からフェードアウトを始め、${fmt(w.fadeEnd)}秒で無音になります（長さ${fmt(w.fadeEnd - w.fadeStart)}秒）。最後のセリフは ${last ? fmt(last.start) : '-'}秒からです。`;
 }
 let rebuildTimer = 0;
 function rebuildSoon() { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(rebuild, 60); }
@@ -310,7 +311,18 @@ stage.addEventListener('pointerup', endDrag);
 stage.addEventListener('pointercancel', endDrag);
 
 // ---------- 全体設定 ----------
+// フェード開始位置の下限を、フェードの長さに合わせる
+function syncFadeLead() {
+  const dur = bgmFadeDurOf(prj.settings);
+  const el = document.querySelector('[data-setting="bgmFadeLead"]');
+  el.min = String(dur);
+  if (!(+prj.settings.bgmFadeLead >= dur)) prj.settings.bgmFadeLead = dur;
+  el.value = prj.settings.bgmFadeLead;
+  const out = document.querySelector('[data-out="bgmFadeLead"]');
+  if (out) out.textContent = Number(prj.settings.bgmFadeLead).toFixed(2);
+}
 function bindSettings() {
+  syncFadeLead();
   document.querySelectorAll('[data-setting]').forEach(el => {
     const k = el.dataset.setting;
     const v = prj.settings[k];
@@ -329,6 +341,7 @@ document.querySelectorAll('[data-setting]').forEach(el => {
     const out = document.querySelector(`[data-out="${k}"]`);
     if (out) out.textContent = Number(el.value).toFixed(2);
     if (k === 'font' || k === 'openText' || k === 'subtitle') ensureFontsSoon();
+    if (k === 'bgmFadeDur') syncFadeLead();
     if (k === 'res' || k === 'fps') { saveLocal(); return; }
     rebuildSoon();
   };
