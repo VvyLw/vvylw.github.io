@@ -235,11 +235,26 @@ seek.addEventListener('input', () => {
   draw();
   if (wasPlaying) play();
 });
+// Spaceキーで再生／一時停止。文字を入力している欄にいるときだけは効かない
+const NON_TEXT_INPUTS = ['range', 'checkbox', 'radio', 'button', 'color', 'file', 'submit', 'reset'];
+function isTyping(el) {
+  if (!el) return false;
+  if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  return el.tagName === 'INPUT' && !NON_TEXT_INPUTS.includes(el.type);
+}
 document.addEventListener('keydown', e => {
-  if (e.code === 'Space' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
-    e.preventDefault();
-    playing ? stop() : play();
-  }
+  if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (isTyping(document.activeElement)) return;
+  e.preventDefault(); // ボタンやチェックボックスが同時に押されないように
+  if (e.repeat) return;
+  playing ? stop() : play();
+});
+// 選択欄は選び終えたらフォーカスを外し、続けてSpaceで再生できるようにする
+document.addEventListener('change', e => {
+  if (e.target.tagName === 'SELECT') e.target.blur();
+});
+document.addEventListener('keyup', e => {
+  if (e.code === 'Space' && !isTyping(document.activeElement)) e.preventDefault();
 });
 
 // ---------- プレビュー上のドラッグ ----------
