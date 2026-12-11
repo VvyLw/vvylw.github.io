@@ -108,7 +108,7 @@ export function bgmWindow(s, tl, bufferDuration) {
   const length = +s.bgmLength > 0 ? +s.bgmLength : Infinity;
   const available = s.bgmLoop ? Infinity : Math.max(0, Math.min(length, bufferDuration - offset));
   const fadeDur = Math.max(0.05, +s.bgmFadeDur || 1.8);
-  // 最後から2番目のセリフが消えた時点からフェードし、最後のセリフの前に無音になる
+  // 最後のセリフの開始時点で無音になるようフェードする
   let fadeStart = tl.bgmFade.start;
   let fadeEnd = tl.bgmFade.end;
   if (available < fadeEnd) {

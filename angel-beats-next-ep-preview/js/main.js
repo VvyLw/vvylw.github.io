@@ -165,8 +165,7 @@ function updateLimits() {
   if (!bgm) { info.textContent = 'BGM未設定'; return; }
   const w = bgmWindow(prj.settings, tl, bgm.buffer.duration);
   const end = Math.min(w.offset + w.length, bgm.buffer.duration);
-  const last = tl.blocks[tl.blocks.length - 1];
-  info.textContent = `曲の ${fmt(w.offset)}〜${fmt(end)}秒を使用。最後から2番目のセリフが消えた ${fmt(w.fadeStart)}秒からフェードアウトし、${fmt(w.fadeEnd)}秒で無音になります。最後のセリフは ${last ? fmt(last.start) : '-'}秒から表示されます。`;
+  info.textContent = `曲の ${fmt(w.offset)}〜${fmt(end)}秒を使用。動画の ${fmt(w.fadeStart)}〜${fmt(w.fadeEnd)}秒でフェードアウトし、最後のセリフ（${fmt(w.fadeEnd + (+prj.settings.bgmGap || 0))}秒〜）の時点では止まっています。`;
 }
 let rebuildTimer = 0;
 function rebuildSoon() { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(rebuild, 60); }
