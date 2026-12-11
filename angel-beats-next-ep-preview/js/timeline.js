@@ -63,12 +63,9 @@ export function buildTimeline(prj, audioDur, measure) {
     return { line, style, layout, index: i, cut: cutNumber(line, prj.lines.indexOf(line), s.seed) };
   });
 
-  // 開始・終了
-  let prev = null;
-  for (const b of blocks) {
+  const computeTiming = (b, start) => {
     const ad = dur(b.line.audio);
-    const gap = +b.line.gap || 0;
-    b.start = prev ? Math.max(prev.start + 0.1, prev.end + gap) : Math.max(open.end, open.end + 0.05 + gap);
+    b.start = start;
     let revealDur;
     if (ad) {
       b.dur = ad;
@@ -88,26 +85,51 @@ export function buildTimeline(prj, audioDur, measure) {
       return t;
     });
     b.audioDur = ad;
-    prev = b;
-  }
+  };
 
   const n = blocks.length;
   const lastStatic = !!s.lastStatic && n >= 1;
   const keep = Math.max(1, +s.keep || 2);
-  const last = blocks[n - 1];
-  const nonLast = lastStatic ? n - 1 : n;
 
-  for (let i = 0; i < n; i++) {
+  // 最後以外のセリフの開始・終了
+  let prev = null;
+  for (let i = 0; i < n - 1; i++) {
     const b = blocks[i];
-    if (lastStatic && i === n - 1) { b.fadeStart = Infinity; b.fadeEnd = Infinity; continue; }
-    let cand;
-    if (i + keep < nonLast) cand = blocks[i + keep].start;
-    else if (lastStatic) cand = last.start - FADE_DUR * 0.5;
-    else cand = b.end + 0.8;
-    let fs = Math.min(Math.max(cand, b.revealEnd + 0.35), b.revealEnd + 2.6);
-    if (lastStatic && last) fs = Math.max(Math.min(fs, last.start - FADE_DUR * 0.5), b.revealEnd + 0.15);
+    const gap = +b.line.gap || 0;
+    computeTiming(b, prev ? Math.max(prev.start + 0.1, prev.end + gap) : Math.max(open.end, open.end + 0.05 + gap));
+    prev = b;
+  }
+
+  // 最後以外のセリフのフェード。最後から2番目は話し終えてから消える
+  const P = n >= 2 ? blocks[n - 2] : null;
+  if (P) {
+    P.fadeStart = Math.max(P.revealEnd + 0.5, P.end + 0.3);
+    P.fadeEnd = P.fadeStart + FADE_DUR;
+  }
+  for (let i = 0; i < n - 2; i++) {
+    const b = blocks[i];
+    const cand = i + keep < n - 1 ? blocks[i + keep].start : P.fadeStart;
+    const fs = Math.min(Math.max(cand, b.revealEnd + 0.35), b.revealEnd + 2.6);
     b.fadeStart = fs;
     b.fadeEnd = fs + FADE_DUR;
+  }
+
+  // 最後から2番目まで全部消えた → BGMフェードアウト → 無音 → 最後のセリフ
+  const goneAt = n >= 2 ? Math.max(...blocks.slice(0, n - 1).map(b => b.fadeEnd)) : open.end;
+  const bgmFadeDur = Math.max(0.05, +s.bgmFadeDur || 1.8);
+  const bgmGap = Math.max(0, +s.bgmGap || 0);
+  const bgmFade = { start: goneAt, end: goneAt + bgmFadeDur };
+  const last = blocks[n - 1];
+  if (last) {
+    const gap = Math.max(0, +last.line.gap || 0);
+    computeTiming(last, Math.max(prev ? prev.start + 0.1 : open.end, bgmFade.end + bgmGap + gap));
+    if (lastStatic) {
+      last.fadeStart = Infinity;
+      last.fadeEnd = Infinity;
+    } else {
+      last.fadeStart = Math.max(last.revealEnd + 0.35, last.end + 0.4);
+      last.fadeEnd = last.fadeStart + FADE_DUR;
+    }
   }
 
   // 末尾カード
@@ -119,7 +141,7 @@ export function buildTimeline(prj, audioDur, measure) {
   const endCard = { start: endStart, end: endStart + Math.max(+s.endDur || 0, endAudio ? endAudio + 1.2 : 0, 0.5) };
 
   const tl = {
-    open, blocks, endCard,
+    open, blocks, endCard, bgmFade,
     duration: endCard.end,
     zoom: n ? { start: blocks[0].start, stop: lastStatic ? last.start : endCard.start, k: +s.zoomSpeed || 0 } : null,
   };

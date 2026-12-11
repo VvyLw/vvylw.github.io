@@ -107,12 +107,14 @@ export function bgmWindow(s, tl, bufferDuration) {
   const offset = Math.max(0, +s.bgmOffset || 0);
   const length = +s.bgmLength > 0 ? +s.bgmLength : Infinity;
   const available = s.bgmLoop ? Infinity : Math.max(0, Math.min(length, bufferDuration - offset));
-  const last = tl.blocks[tl.blocks.length - 1];
-  const gap = Math.max(0, +s.bgmGap || 0);
-  // 最後のセリフ（なければ末尾カード）の開始時点で無音になっている
-  const stopAt = Math.max(0, (last ? last.start : tl.endCard.start) - gap);
-  const fadeEnd = Math.min(stopAt, available);
   const fadeDur = Math.max(0.05, +s.bgmFadeDur || 1.8);
-  const fadeStart = Math.max(0, fadeEnd - fadeDur);
+  // 最後から2番目のセリフが消えた時点からフェードし、最後のセリフの前に無音になる
+  let fadeStart = tl.bgmFade.start;
+  let fadeEnd = tl.bgmFade.end;
+  if (available < fadeEnd) {
+    // 使用範囲が先に尽きる場合は、範囲の終わりで消える
+    fadeEnd = available;
+    fadeStart = Math.max(0, available - fadeDur);
+  }
   return { offset, length, fadeStart, fadeEnd };
 }
