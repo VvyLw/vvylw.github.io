@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>次回予告ジェネレーター</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-jp@5/500.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-jp@5/600.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-jp@5/700.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/shippori-mincho@5/500.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/shippori-mincho@5/600.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/shippori-mincho@5/700.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/eb-garamond@5/400.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/eb-garamond@5/500.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <h1>次回予告ジェネレーター</h1>
+  <div class="top-actions">
+    <button id="btnNew" class="ghost">新規</button>
+    <button id="btnLoad" class="ghost">読み込み</button>
+    <button id="btnSave" class="ghost">保存</button>
+    <label class="check small"><input type="checkbox" id="saveAudio" checked> 音声も保存</label>
+    <input type="file" id="fileProject" accept=".json,application/json" hidden>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="preview-col">
+    <div class="preview-sticky">
+      <div class="stage-wrap">
+        <canvas id="stage" width="1280" height="720"></canvas>
+      </div>
+      <div class="transport">
+        <button id="btnPlay" class="primary" aria-label="再生">▶</button>
+        <input type="range" id="seek" min="0" max="1000" value="0" step="1">
+        <span id="timeLabel" class="mono">0.00 / 0.00</span>
+      </div>
+      <p class="hint">一時停止中にプレビューのセリフをドラッグすると位置を変えられます。</p>
+      <div class="export">
+        <div class="export-row">
+          <label>解像度
+            <select data-setting="res">
+              <option value="1080">1920×1080</option>
+              <option value="720">1280×720</option>
+            </select>
+          </label>
+          <label>fps
+            <select data-setting="fps">
+              <option value="30">30</option>
+              <option value="24">24</option>
+              <option value="60">60</option>
+            </select>
+          </label>
+          <button id="btnExport" class="primary">動画を書き出す</button>
+        </div>
+        <div class="progress" hidden><div class="bar"></div><button id="btnCancel" class="ghost small">中止</button></div>
+        <p id="limitInfo" class="limit"></p>
+        <p id="exportStatus" class="status"></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="editor-col">
+    <details class="panel" open>
+      <summary>冒頭・末尾のカード</summary>
+      <div class="grid2">
+        <label>作品ラベル<input type="text" data-setting="seriesLabel"></label>
+        <label>冒頭の文字<input type="text" data-setting="openText"></label>
+        <label>冒頭の秒数<input type="number" step="0.05" min="0" data-setting="openDur"></label>
+        <div class="audio-slot" data-audio-setting="openAudio"><span class="slot-label">冒頭の音声</span></div>
+        <label>話数ラベル<input type="text" data-setting="episodeLabel"></label>
+        <label>サブタイトル<input type="text" data-setting="subtitle"></label>
+        <label>末尾の秒数<input type="number" step="0.05" min="0" data-setting="endDur"></label>
+        <div class="audio-slot" data-audio-setting="endAudio"><span class="slot-label">末尾の音声</span></div>
+      </div>
+    </details>
+
+    <details class="panel" open>
+      <summary>BGM・音量</summary>
+      <div class="grid2">
+        <div class="audio-slot wide" data-audio-setting="bgm"><span class="slot-label">BGM（一度選ぶとこのブラウザが覚えます）</span></div>
+        <label>曲の開始位置（秒）<input type="number" step="0.1" min="0" data-setting="bgmOffset"></label>
+        <label>使用する長さ（秒）<input type="number" step="0.5" min="1" data-setting="bgmLength"></label>
+        <label>フェードアウトの長さ（秒）<input type="number" step="0.1" min="0.1" data-setting="bgmFadeDur"></label>
+        <label>止まってから最後のセリフまで（秒）<input type="number" step="0.05" min="0" data-setting="bgmGap"></label>
+        <label>BGM音量 <output data-out="bgmVolume"></output><input type="range" min="0" max="1.5" step="0.05" data-setting="bgmVolume"></label>
+        <label>セリフ音量 <output data-out="voiceVolume"></output><input type="range" min="0" max="2" step="0.05" data-setting="voiceVolume"></label>
+        <label>セリフ中のBGM <output data-out="duck"></output><input type="range" min="0" max="1" step="0.05" data-setting="duck"></label>
+        <label class="check"><input type="checkbox" data-setting="bgmLoop"> 使用範囲をループ</label>
+        <p id="bgmInfo" class="note wide"></p>
+      </div>
+    </details>
+
+    <details class="panel">
+      <summary>演出</summary>
+      <div class="grid2">
+        <label>ズームアウト速度 <output data-out="zoomSpeed"></output><input type="range" min="0" max="0.8" step="0.01" data-setting="zoomSpeed"></label>
+        <label>画面に残すセリフ数<input type="number" min="1" max="6" step="1" data-setting="keep"></label>
+        <label>1文字あたりの秒数（音声なし時）<input type="number" min="0.02" max="0.5" step="0.01" data-setting="charTime"></label>
+        <label>配置パターン<span class="inline"><input type="number" step="1" data-setting="seed"><button id="btnShuffle" class="ghost small">シャッフル</button></span></label>
+        <label>フォント
+          <select data-setting="font">
+            <option value="noto">Noto Serif JP</option>
+            <option value="shippori">しっぽり明朝</option>
+            <option value="user">読み込んだフォント</option>
+          </select>
+        </label>
+        <label>フォントファイル<input type="file" id="fileFont" accept=".ttf,.otf,.woff,.woff2"></label>
+        <label>背景色<input type="color" data-setting="bg"></label>
+        <label>文字色<input type="color" data-setting="fg"></label>
+        <label class="check"><input type="checkbox" data-setting="showCut"> カット番号 [c 00] を表示</label>
+        <label class="check"><input type="checkbox" data-setting="lastStatic"> 最後のセリフは単独・静止で表示</label>
+      </div>
+    </details>
+
+    <div class="lines-head">
+      <h2>セリフ <span id="lineCount" class="muted"></span></h2>
+      <details class="help">
+        <summary>書き方</summary>
+        <ul>
+          <li><code>/</code> または改行 … 改行（縦書きでは改列）</li>
+          <li><code>{語}</code> … 大きく表示。語ごとまとめて出る</li>
+          <li><code>{{語}}</code> … さらに大きく</li>
+          <li>例：<code>今夜、/{屋上}/で待ってる。</code></li>
+          <li>音声を付けると、その長さに合わせて文字が出ます</li>
+          <li>間隔をマイナスにすると前のセリフと重ねられます</li>
+        </ul>
+      </details>
+    </div>
+    <ol id="lines" class="lines"></ol>
+    <button id="btnAdd" class="add">＋ セリフを追加</button>
+  </section>
+</main>
+
+<template id="tplLine">
+  <li class="line">
+    <div class="line-top">
+      <span class="num"></span>
+      <textarea class="f-text" rows="2" placeholder="セリフを入力"></textarea>
+    </div>
+    <div class="row">
+      <label>サイズ<select class="f-size">
+        <option value="auto">自動</option><option value="S">小</option><option value="M">中</option><option value="L">大</option><option value="XL">特大</option>
+      </select></label>
+      <label>向き<select class="f-dir">
+        <option value="auto">自動</option><option value="h">横</option><option value="v">縦</option>
+      </select></label>
+      <label>字間<select class="f-track">
+        <option value="auto">自動</option><option value="tight">詰め</option><option value="normal">普通</option><option value="wide">広い</option><option value="extra">特広</option>
+      </select></label>
+      <label>揃え<select class="f-align">
+        <option value="auto">自動</option><option value="left">左</option><option value="center">中央</option><option value="right">右</option>
+      </select></label>
+    </div>
+    <div class="row">
+      <label>カット番号<input type="text" class="f-cut" size="5"></label>
+      <label>前との間隔（秒）<input type="number" class="f-gap" step="0.05"></label>
+      <label>表示秒数<input type="number" class="f-dur" step="0.1" min="0" placeholder="自動"></label>
+    </div>
+    <div class="row audio-row">
+      <div class="audio-slot line-audio"><span class="slot-label">音声</span></div>
+    </div>
+    <div class="row actions">
+      <span class="pos-info muted"></span>
+      <button class="ghost small a-auto" hidden>位置を自動に戻す</button>
+      <span class="spacer"></span>
+      <button class="ghost small a-jump">ここから再生</button>
+      <button class="ghost small a-up" aria-label="上へ">↑</button>
+      <button class="ghost small a-down" aria-label="下へ">↓</button>
+      <button class="ghost small a-dup">複製</button>
+      <button class="ghost small danger a-del">削除</button>
+    </div>
+  </li>
+</template>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
